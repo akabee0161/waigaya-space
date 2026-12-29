@@ -1,7 +1,7 @@
 # waigaya.space
 
 オンラインイベント等で使えるリアルタイムコメント Web アプリケーション。
-コメントへの絵文字リアクション機能付き。
+コメントへの絵文字リアクションと、画像の添付ができます。
 
 ## アーキテクチャ
 
@@ -9,203 +9,97 @@
 参加者ブラウザ
     │
     ▼
-CloudFront (HTTPS) ← waigaya.space (Route53 + ACM)
-    │
-    ├── S3 (静的ファイル: React アプリ)
-    │
-    └── AppSync (GraphQL API)
-            ├── Query/Mutation ──► DynamoDB
-            ├── Mutation.createEvent ──► Lambda ──► DynamoDB
-            ├── Mutation.postComment ──► Lambda ──► DynamoDB
-            ├── Mutation.reactToComment ──► Lambda ──► DynamoDB
-            └── Subscription (WebSocket) ──► リアルタイム配信
+Cloudflare（waigaya.space）
+    ├── 静的アセット: React の画面（Worker を起動しない）
+    ├── /api/*    → Worker → Durable Object（1 イベントに 1 つ）
+    │                          ├── WebSocket: コメントとリアクションの配信
+    │                          └── SQLite: イベント、コメント、リアクション数
+    └── /images/* → Worker → Workers KV（画像・期限つき）
 ```
-
-## 技術スタック
 
 | レイヤー | 技術 |
 |---|---|
 | フロントエンド | React 18 + TypeScript + Vite |
-| API | AWS AppSync (GraphQL + WebSocket Subscription) |
-| Lambda | Node.js 22.x (AWS SDK v3) |
-| DB | Amazon DynamoDB |
-| ホスティング | S3 + CloudFront (OAC) + Route53 カスタムドメイン |
-| IaC | AWS CDK v2 (TypeScript) |
-| CI/CD | GitHub Actions (OIDC 認証) |
+| API・リアルタイム配信 | Cloudflare Workers + Durable Objects（WebSocket Hibernation） |
+| データ | Durable Objects の SQLite（コメント）、Workers KV（画像） |
+| デプロイ | Wrangler + GitHub Actions（手動で起動） |
 
----
+## 使いすぎへの備え
 
-## デプロイフロー
+Workers の**無料プラン**で動かす前提です。無料プランは 1 日の上限に達すると課金されずに止まり、日本時間の朝 9 時に戻ります。
+有料プランに変えると従量課金になり、この前提が崩れます。
 
-`main` ブランチへの push をトリガーに GitHub Actions が自動でデプロイします。
+1 つのイベントや 1 人の使いすぎで全体が止まりにくいよう、アプリ側にも上限があります。値は [`shared/limits.ts`](shared/limits.ts) にまとめています。
 
-```
-git push origin main
-    │
-    ▼
-GitHub Actions
-    ├── cdk deploy WaigayaSpaceStack  (インフラ更新)
-    └── npm run build → S3 sync → CloudFront 無効化  (フロントエンド更新)
-```
-
----
-
-## 初回セットアップ（リポジトリ管理者向け）
-
-> 一度だけ実行が必要な手順です。以降のデプロイは GitHub Actions が自動で行います。
-
-### 前提条件
-
-- Node.js 22.x 以上
-- AWS CLI 設定済み（`aws configure`）
-- AWS CDK CLI: `npm install -g aws-cdk`
-
-### Step 1: CDK ブートストラップ（各リージョン・初回のみ）
-
-```bash
-cd cdk
-npm install
-
-# メインリージョン (ap-northeast-1)
-cdk bootstrap aws://<ACCOUNT_ID>/ap-northeast-1
-
-# 証明書用リージョン (us-east-1)
-cdk bootstrap aws://<ACCOUNT_ID>/us-east-1
-```
-
-### Step 2: ACM 証明書のデプロイ（us-east-1・初回のみ）
-
-CloudFront に使用する TLS 証明書を us-east-1 に作成します。
-Route53 の `waigaya.space` ホストゾーンが事前に存在している必要があります。
-
-```bash
-cd cdk
-cdk deploy WaigayaCertStack
-```
-
-デプロイ完了後、出力の `CertificateArn` を控えておきます。
-
-```
-Outputs:
-WaigayaCertStack.CertificateArn = arn:aws:acm:us-east-1:XXXXXXXXXXXX:certificate/...
-```
-
-### Step 3: GitHub Secrets の登録
-
-リポジトリの Settings → Secrets and variables → Actions に以下を登録します。
-
-| Secret 名 | 値 |
+| 対象 | 上限 |
 |---|---|
-| `AWS_ACCOUNT_ID` | AWS アカウント ID |
-| `OIDC_ROLE_ARN` | Step 4 で作成する IAM Role の ARN |
-| `CERT_ARN` | Step 2 で取得した CertificateArn |
-| `VITE_APPSYNC_URL` | CDK デプロイ後の AppSync API URL |
-| `VITE_APPSYNC_API_KEY` | CDK デプロイ後の AppSync API Key |
+| コメント / 名前 / イベント名 / 説明 | 500 / 50 / 100 / 1,000 文字 |
+| 1 接続あたりの投稿 | 10 秒にコメント 5 件、リアクション 20 回 |
+| 1 イベント | 同時接続 150、コメント 5,000 件、リアクション操作 30,000 回、画像 100 枚 |
+| 画像 | 1MB（超える画像は送信前にブラウザで縮小。GIF は縮小しない） |
+| イベント作成 | 全体で 1 日 50 件、1 つの IP アドレスから 1 時間 10 件 |
+| イベントの寿命 | 作成から 72 時間。コメントも画像も消える |
 
-### Step 4: OIDC IAM Role のデプロイ
-
-GitHub Actions が AWS に安全に認証するための IAM Role を CDK で作成します。
-
-```bash
-cd cdk
-cdk deploy WaigayaSpaceStack -c certArn=<Step2のCertificateArn>
-```
-
-デプロイ後に出力される `OidcRoleArn` を Step 3 の `OIDC_ROLE_ARN` に登録します。
-
-### Step 5: 初回フロントエンドデプロイ
-
-`VITE_APPSYNC_URL` / `VITE_APPSYNC_API_KEY` を GitHub Secrets に登録後、
-`main` ブランチに push すると GitHub Actions が自動デプロイします。
-
----
-
-## ローカル開発
-
-```bash
-cd frontend
-cp .env.example .env
-# .env に AppSync URL / API Key を設定
-
-npm install
-npm run dev
-```
-
-`http://localhost:5173` でアクセスできます。
-
-> **注意**: ローカル開発環境は本番の AppSync（DynamoDB）に接続します。バックエンド（スキーマ・Lambda）の変更を伴う場合は、デプロイ後に動作確認してください。
-
----
+参加者が同じ Wi-Fi から入ると全員が同じ IP アドレスになるため、投稿の回数は IP アドレスではなく接続ごとに数えます。
 
 ## アプリの使い方
 
-### イベント主催者
+1. 主催者は「新しいイベントを作成」からイベントを作り、表示された **6 桁の参加コード**を参加者に共有する
+2. 参加者は参加コードを入力して入室し、名前とコメントを送る（全員にリアルタイムで届く）
+3. コメントの「☺+」から絵文字リアクションを付ける。もう一度押すと取り消せる
 
-1. トップページで「新しいイベントを作成」をクリック
-2. イベント名・説明を入力して作成
-3. 表示される **6桁の参加コード** を参加者に共有
+## ローカル開発
 
-### 参加者
-
-1. トップページの入力欄に参加コードを入力
-2. 「入室する」をクリック
-3. 名前とコメントを入力して送信（同室の全員にリアルタイム反映）
-4. コメント右下の「☺+」ボタンから絵文字リアクションを追加・取り消し可能
-
----
-
-## インフラ削除
+Node.js 22 以上が必要です。Cloudflare のアカウントは要りません。データは手元だけに保存されます。
 
 ```bash
-cd cdk
-cdk destroy WaigayaSpaceStack
-cdk destroy WaigayaCertStack
+npm install
+npm run build        # 初回だけ。Worker が画面のファイルを必要とするため
+npm run dev:worker   # ターミナル 1: Worker（http://localhost:8787）
+npm run dev          # ターミナル 2: 画面（http://localhost:5173）
 ```
 
-> **注意**: `RemovalPolicy.DESTROY` を設定しているため、DynamoDB テーブルのデータも削除されます。
-
----
-
-## ファイル構成
-
+```bash
+npm test             # 上限、100 人の同時接続などのテスト（先に npm run build が必要）
+npm run typecheck
 ```
-waigaya-space/
-├── .github/
-│   └── workflows/
-│       └── deploy.yml            # GitHub Actions 自動デプロイ
-├── cdk/
-│   ├── bin/
-│   │   └── app.ts                # CDK エントリポイント
-│   ├── lib/
-│   │   ├── certificate-stack.ts  # ACM 証明書スタック (us-east-1)
-│   │   └── waigaya-space-stack.ts # メインスタック定義
-│   ├── lambda/
-│   │   ├── create-event/index.ts       # イベント作成 Lambda
-│   │   ├── create-comment/index.ts     # コメント投稿 Lambda
-│   │   └── react-to-comment/index.ts  # リアクション Lambda（add/remove）
-│   ├── schema/
-│   │   └── schema.graphql        # GraphQL スキーマ
-│   ├── cdk.json
-│   ├── package.json
-│   └── tsconfig.json
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── JoinEvent.tsx     # 参加コード入力画面
-│   │   │   ├── CreateEvent.tsx   # イベント作成画面
-│   │   │   ├── EventRoom.tsx     # イベントルーム（メイン）
-│   │   │   └── CommentList.tsx   # コメント一覧
-│   │   ├── graphql/
-│   │   │   ├── queries.ts        # GraphQL クエリ
-│   │   │   ├── mutations.ts      # GraphQL ミューテーション
-│   │   │   └── subscriptions.ts  # GraphQL サブスクリプション
-│   │   ├── hooks/
-│   │   │   └── useComments.ts    # コメント取得・購読フック
-│   │   ├── types/index.ts        # 型定義
-│   │   ├── App.tsx               # アプリルート
-│   │   └── main.tsx              # エントリポイント
-│   ├── .env.example
-│   ├── package.json
-│   └── vite.config.ts
-└── README.md
-```
+
+## 初回セットアップ
+
+1. **KV を作る:** `npx wrangler kv namespace create IMAGES` を実行し、表示された ID を `wrangler.toml` の `REPLACE_WITH_KV_NAMESPACE_ID`（2 か所）に書く。ID は秘密情報ではない
+2. **GitHub Secrets を登録する**
+
+   | Secret 名 | 値 |
+   |---|---|
+   | `CLOUDFLARE_API_TOKEN` | テンプレート「Edit Cloudflare Workers」で作り、対象を使うアカウントと `waigaya.space` に絞ったトークン |
+   | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウント ID |
+
+3. **ドメインを Cloudflare に追加する:** `waigaya.space` を追加し、登録先でネームサーバーを Cloudflare のものに変える。DNSSEC が有効なら先に止める
+4. **ぶつかるレコードを消す:** Cloudflare の DNS に `waigaya.space` と `www` の A・AAAA・CNAME レコードがあれば消す。デプロイのときに Cloudflare が作り直す
+5. **レート制限を設定する:** 次の「レート制限」のとおり
+
+### レート制限（管理画面で設定）
+
+無料プランで使える 1 件のルールを、`waigaya.space` のセキュリティ設定（Rate limiting rules）で作ります。このルールはコードでは管理していません。
+
+| 項目 | 値 |
+|---|---|
+| 対象 | パスが `/api/` または `/images/` で始まる |
+| 数える単位 | IP アドレス |
+| 回数 | 10 秒に 1,000 回 |
+| 動作 | 10 秒間ブロック |
+
+100 人が同じ Wi-Fi から 10 秒以内に入室すると約 700 回になるため、それを妨げない値にしています。単純な連打を遅らせるためのもので、攻撃を防ぎ切るものではありません。
+
+## デプロイ
+
+`main` に入れただけでは公開されません。GitHub の Actions 画面で「Deploy to Cloudflare」を選び、「Run workflow」で起動します。
+
+| target | 公開先 |
+|---|---|
+| `preview` | `workers.dev` の確認用アドレス。データは本番と別（画像の保存先だけは共通） |
+| `production` | https://waigaya.space |
+
+確認用の環境は、使い終わったら `npx wrangler delete --env preview` で消します。
+
+デプロイすると、つながっている参加者が一度切断されることがあります（自動でつなぎ直します）。イベント中は避けてください。

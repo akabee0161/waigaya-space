@@ -44,3 +44,21 @@ id = "REPLACE_WITH_KV_NAMESPACE_ID"
 
 [observability]
 enabled = true
+
+# ドメインを切り替える前に、workers.dev のアドレスで動きを確かめるための環境
+# データは本番と別になる。確かめ終わったら npx wrangler delete --env preview で消す
+[env.preview]
+workers_dev = true
+routes = []
+
+[[env.preview.durable_objects.bindings]]
+name = "ROOMS"
+class_name = "EventRoom"
+
+[[env.preview.durable_objects.bindings]]
+name = "REGISTRY"
+class_name = "CreationRegistry"
+
+[[env.preview.kv_namespaces]]
+binding = "IMAGES"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

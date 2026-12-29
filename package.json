@@ -12,7 +12,8 @@
     "typecheck": "tsc -p frontend && tsc -p worker",
     "test": "vitest run",
     "build": "npm run typecheck && vite build --config frontend/vite.config.ts",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy --env=\"\"",
+    "deploy:preview": "npm run build && wrangler deploy --env preview"
   },
   "dependencies": {
     "react": "^18.3.1",
