@@ -1,8 +1,11 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
-import { useComments } from "../hooks/useComments";
+import { useRoom } from "../hooks/useRoom";
+import type { RoomStatus } from "../room-connection";
+import { messageFor, UNAVAILABLE_MESSAGE } from "../api";
 import { CommentList } from "./CommentList";
-import { validateImage, ALLOWED_IMAGE_TYPES } from "../utils/image";
-import type { Event } from "../types";
+import { validateImage, shrinkImage, ALLOWED_IMAGE_TYPES } from "../utils/image";
+import { LIMITS } from "../../../shared/limits";
+import { EMOJIS, type Event } from "../../../shared/protocol";
 
 interface Props {
   event: Event;
@@ -10,6 +13,13 @@ interface Props {
 }
 
 const AUTHOR_KEY = "ic_author_name";
+
+const STATUS_MESSAGES: Partial<Record<RoomStatus, string>> = {
+  reconnecting: "接続が切れました。つなぎ直しています…",
+  full: "満員です。少し時間をおいて、ページを再読み込みしてください",
+  blocked: "短い時間に送りすぎたため、切断されました。少し待ってからページを再読み込みしてください",
+  unavailable: UNAVAILABLE_MESSAGE,
+};
 
 function CameraIcon() {
   return (
@@ -130,10 +140,11 @@ export function EventRoom({ event, onLeave }: Props) {
     setImage(file);
   };
 
-  const { comments, loading, error, postComment, uploadImage, reactToComment } = useComments(event.eventId);
+  const { comments, loading, status, postComment, uploadImage, reactToComment } = useRoom(event.participantCode);
+  const isActive = status !== "ended";
+  const statusMessage = STATUS_MESSAGES[status];
 
   const handleDownloadCSV = () => {
-    const EMOJIS = ["👍", "❤️", "😂", "😮", "👏"];
     const escape = (v: string) => `"${v.replace(/"/g, '""')}"`;
 
     const header = ["投稿時刻", "投稿者名", "コメント", ...EMOJIS].map(escape).join(",");
@@ -154,7 +165,7 @@ export function EventRoom({ event, onLeave }: Props) {
     URL.revokeObjectURL(url);
   };
 
-  const canSend = !submitting && !!content.trim() && !!authorName.trim();
+  const canSend = !submitting && status === "open" && !!content.trim() && !!authorName.trim();
 
   const handlePost = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -164,15 +175,37 @@ export function EventRoom({ event, onLeave }: Props) {
     setPostError(null);
     try {
       localStorage.setItem(AUTHOR_KEY, authorName.trim());
-      const imageKey = image ? await uploadImage(image) : undefined;
+      let imageKey: string | undefined;
+      if (image) {
+        const shrunk = await shrinkImage(image).catch((err: unknown) => {
+          console.error(err);
+          return null;
+        });
+        if (!shrunk) {
+          setPostError("画像を縮小できませんでした。別の画像をお試しください");
+          return;
+        }
+        imageKey = await uploadImage(shrunk);
+      }
       await postComment(content.trim(), authorName.trim(), imageKey);
       setContent("");
       setImage(null);
     } catch (err) {
-      setPostError("コメントの投稿に失敗しました");
+      setPostError(messageFor(err, "コメントの投稿に失敗しました"));
       console.error(err);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleReact = async (commentId: string, emoji: string, action: "add" | "remove") => {
+    try {
+      await reactToComment(commentId, emoji, action);
+      return true;
+    } catch (err) {
+      setPostError(messageFor(err, "リアクションに失敗しました"));
+      console.error(err);
+      return false;
     }
   };
 
@@ -213,7 +246,7 @@ export function EventRoom({ event, onLeave }: Props) {
     e.preventDefault(); // ブラウザが画像を開いてしまうのを防ぐ
     dragDepth.current = 0;
     setDragging(false);
-    if (!event.isActive) return;
+    if (!isActive) return;
     const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith("image/"));
     if (file) {
       selectImage(file);
@@ -230,7 +263,7 @@ export function EventRoom({ event, onLeave }: Props) {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {dragging && event.isActive && (
+      {dragging && isActive && (
         <div style={styles.dropOverlay}>画像をドロップして添付</div>
       )}
       {/* ヘッダー（スマホ幅ではイベント名とコードだけを出し、残りは ⋯ のメニューにしまう） */}
@@ -306,12 +339,12 @@ export function EventRoom({ event, onLeave }: Props) {
 
       {/* コメント一覧 */}
       <div style={styles.commentsArea}>
-        {error && <p style={styles.error}>{error}</p>}
-        <CommentList comments={comments} loading={loading} onReact={(createdAt, emoji, action) => reactToComment(createdAt, emoji, action)} />
+        {statusMessage && <p style={styles.error} role="status">{statusMessage}</p>}
+        <CommentList comments={comments} loading={loading} onReact={handleReact} />
       </div>
 
       {/* コメント投稿フォーム */}
-      {event.isActive ? (
+      {isActive ? (
         <form style={styles.form} onSubmit={handlePost}>
           <input
             style={styles.nameInput}
@@ -321,7 +354,7 @@ export function EventRoom({ event, onLeave }: Props) {
             onChange={(e) => setAuthorName(e.target.value)}
             readOnly={submitting}
             required
-            maxLength={50}
+            maxLength={LIMITS.authorLength}
           />
           <div style={{ ...styles.composer, ...(focused ? styles.composerFocused : {}) }}>
             {previewUrl && (
@@ -351,7 +384,7 @@ export function EventRoom({ event, onLeave }: Props) {
               onBlur={() => setFocused(false)}
               readOnly={submitting}
               required
-              maxLength={500}
+              maxLength={LIMITS.commentLength}
               rows={1}
             />
             <input
@@ -376,7 +409,7 @@ export function EventRoom({ event, onLeave }: Props) {
                 <CameraIcon />
               </button>
               <div style={styles.toolbarRight}>
-                <span style={styles.hint}>{content.length} / 500</span>
+                <span style={styles.hint}>{content.length} / {LIMITS.commentLength}</span>
                 <button
                   style={{ ...styles.sendBtn, opacity: canSend ? 1 : 0.4 }}
                   type="submit"

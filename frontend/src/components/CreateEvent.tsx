@@ -1,9 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { generateClient } from "aws-amplify/api";
-import { CREATE_EVENT } from "../graphql/mutations";
-import type { Event } from "../types";
-
-const client = generateClient();
+import { createEvent, messageFor } from "../api";
+import { LIMITS } from "../../../shared/limits";
+import type { Event } from "../../../shared/protocol";
 
 interface Props {
   onCreated: (event: Event) => void;
@@ -28,15 +26,11 @@ export function CreateEvent({ onCreated }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const result = await client.graphql({
-        query: CREATE_EVENT,
-        variables: { input: { title: title.trim(), description: description.trim() || undefined } },
-      });
-      const event = (result as { data: { createEvent: Event } }).data.createEvent;
+      const event = await createEvent({ title: title.trim(), description: description.trim() || undefined });
       if (!mountedRef.current) return;
       onCreated(event);
     } catch (err) {
-      setError("イベントの作成に失敗しました");
+      setError(messageFor(err, "イベントの作成に失敗しました"));
       console.error(err);
     } finally {
       setLoading(false);
@@ -56,6 +50,7 @@ export function CreateEvent({ onCreated }: Props) {
             onChange={(e) => setTitle(e.target.value)}
             placeholder="例: 社内勉強会 2026年3月"
             required
+            maxLength={LIMITS.titleLength}
           />
         </div>
         <div style={styles.field}>
@@ -65,6 +60,7 @@ export function CreateEvent({ onCreated }: Props) {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="イベントの概要を入力してください"
+            maxLength={LIMITS.descriptionLength}
           />
         </div>
         {error && <p style={styles.error}>{error}</p>}
