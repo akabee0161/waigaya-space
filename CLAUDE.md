@@ -1,6 +1,6 @@
 # waigaya.space - CLAUDE.md
 
-オンラインイベント等で使えるリアルタイムコメント Web アプリケーション。概要・上限の一覧・セットアップは README.md を参照。
+オンラインイベント等で使えるリアルタイムコメント Web アプリケーション。概要は README.md、上限の一覧とセットアップは docs/setup.md を参照。
 
 ## ディレクトリ構成
 
@@ -33,7 +33,7 @@ waigaya-space/
 
 - **請求を膨らませないことが第一。** Workers の無料プランで動かす。R2 など、無料枠を超えると課金されるサービスを足さない
 - **静的アセットの配信で Worker を起動しない。** `run_worker_first` に足すのは、Worker の処理が必要なパスだけにする（1 日 10 万回の枠を使うため）
-- **上限の値は `shared/limits.ts` だけで変える。** README の表も合わせて直す
+- **上限の値は `shared/limits.ts` だけで変える。** docs/setup.md の表も合わせて直す
 - **`workers_dev` と `preview_urls` は本番で `false` のまま。** 開くとレート制限を通らない入口ができる
 - **作られていない参加コードでは、Durable Object に何も書き込まない。** 空のままなら Durable Object は残らず、保存量が増えない
 

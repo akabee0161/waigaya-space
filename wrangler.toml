@@ -39,7 +39,7 @@ storage = "sqlite"
 
 [[kv_namespaces]]
 binding = "IMAGES"
-# 別のアカウントで動かすときは、下の env.preview の分も含めて書き換える（README の「初回セットアップ」）
+# 別のアカウントで動かすときは、下の env.preview の分も含めて書き換える（docs/setup.md の「初回セットアップ」）
 id = "836dd4dc99ec4ccba1dd46d9352b249e"
 
 [observability]

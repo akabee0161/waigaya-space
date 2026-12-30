@@ -1,112 +1,62 @@
 # waigaya.space
 
-オンラインイベント等で使えるリアルタイムコメント Web アプリケーション。
-コメントへの絵文字リアクションと、画像の添付ができます。
+イベントの参加者が、コメントや絵文字の反応をその場で送り合えるWebアプリです。登録はいらず、主催者が配る6桁の参加コードで入室します。蓄積されたデータは、イベントを作ってから72時間で自動的に消えます。
 
-## アーキテクチャ
+*A web app for live comments and emoji reactions at events. No sign-up; join with a six-character code. All data is deleted automatically after 72 hours. → [English README](README.en.md)*
 
+▶ [使ってみる](https://waigaya.space)（PC・スマホ。登録はいりません）
+
+<img src="docs/images/top.png" width="560" alt="参加コードを入力する、はじめの画面">
+
+## できること
+
+- **コメント:** 投稿すると、同じ部屋の全員の画面に反映される。画像も付けられる
+- **リアクション:** コメントに 👍 ❤️ 😂 😮 👏 を付けたり、取り消したりできる
+- **CSVで保存:** コメントの一覧をダウンロードできる
+- **データは自動的に消える:** イベントを作ってから72時間で、コメント・名前・画像・リアクションがすべて消える。元には戻せない。残したいコメントは、それまでにCSVで保存する（画像は入らない）。
+
+## 使い方
+
+1. 主催者は「新しいイベントを作成」を押し、出てきた参加コードを参加者に伝える
+2. 参加者は、参加コードを入れて入室し、名前とコメントを送る
+3. コメントの「☺+」で、絵文字の反応を付ける
+
+## 開発における工夫など
+
+```mermaid
+flowchart LR
+  U["参加者のブラウザ"] --> S["画面<br>（静的ファイル）"]
+  U --> W["Worker<br>（入口）"]
+  W --> R["イベントごとの部屋<br>（Durable Object）"]
+  W --> K["画像の置き場<br>（Workers KV）"]
 ```
-参加者ブラウザ
-    │
-    ▼
-Cloudflare（waigaya.space）
-    ├── 静的アセット: React の画面（Worker を起動しない）
-    ├── /api/*    → Worker → Durable Object（1 イベントに 1 つ）
-    │                          ├── WebSocket: コメントとリアクションの配信
-    │                          └── SQLite: イベント、コメント、リアクション数
-    └── /images/* → Worker → Workers KV（画像・期限つき）
-```
 
-| レイヤー | 技術 |
-|---|---|
-| フロントエンド | React 18 + TypeScript + Vite |
-| API・リアルタイム配信 | Cloudflare Workers + Durable Objects（WebSocket Hibernation） |
-| データ | Durable Objects の SQLite（コメント）、Workers KV（画像） |
-| デプロイ | Wrangler + GitHub Actions（手動で起動） |
+- **高額な請求が起きない:** Cloudflare の無料プランで動作させている。使いすぎると自動的に動作が止まる。翌朝9時以降に利用再開できる。
+- **特定の個人の使いすぎで全体を止めない:** 投稿の回数、同時接続数、画像の枚数などに上限を付けている。値は [`shared/limits.ts`](shared/limits.ts) に記載している。
+- **同じ会場の100人を締め出さない:** 会場の Wi-Fi では全員が同じ IP アドレスに見えるので、投稿の回数は IP アドレスでなく接続ごとに数える
+- **イベントごとに分ける:** 1つのイベントを1つの Durable Object が受け持ち、コメントの保存と、全員への配信を1か所で行う
 
-## 使いすぎへの備え
+## 開発
 
-Workers の**無料プラン**で動かす前提です。無料プランは 1 日の上限に達すると課金されずに止まり、日本時間の朝 9 時に戻ります。
-有料プランに変えると従量課金になり、この前提が崩れます。
-
-1 つのイベントや 1 人の使いすぎで全体が止まりにくいよう、アプリ側にも上限があります。値は [`shared/limits.ts`](shared/limits.ts) にまとめています。
-
-| 対象 | 上限 |
-|---|---|
-| コメント / 名前 / イベント名 / 説明 | 500 / 50 / 100 / 1,000 文字 |
-| 1 接続あたりの投稿 | 10 秒にコメント 5 件、リアクション 20 回 |
-| 1 イベント | 同時接続 150、コメント 5,000 件、リアクション操作 30,000 回、画像 100 枚 |
-| 画像 | 1MB（超える画像は、20MB までなら送信前にブラウザで長い辺 1,920px 以下に縮小。GIF は縮小しない） |
-| イベント作成 | 全体で 1 日 50 件、1 つの IP アドレスから 1 時間 10 件 |
-| イベントの寿命 | 作成から 72 時間。コメントも画像も消える |
-
-参加者が同じ Wi-Fi から入ると全員が同じ IP アドレスになるため、投稿の回数は IP アドレスではなく接続ごとに数えます。
-
-## アプリの使い方
-
-1. 主催者は「新しいイベントを作成」からイベントを作り、表示された **6 桁の参加コード**を参加者に共有する
-2. 参加者は参加コードを入力して入室し、名前とコメントを送る（全員にリアルタイムで届く）
-3. コメントの「☺+」から絵文字リアクションを付ける。もう一度押すと取り消せる
-
-## ローカル開発
-
-Node.js 22（22.19 以上）、24、または 26 以上が必要です。Cloudflare のアカウントは要りません。データは手元だけに保存されます。
+TypeScript と React で書いています。Node.js 22（22.19 以上）・24・26 以上を使います。開発とテストは手元の PC だけで完結し、Cloudflare のアカウントは要りません（データも手元に保存されます）。
 
 ```bash
-npm install
-npm run build        # 初回だけ。Worker が画面のファイルを必要とするため
-npm run dev:worker   # ターミナル 1: Worker（http://localhost:8787）
-npm run dev          # ターミナル 2: 画面（http://localhost:5173）
+npm ci
+npm run build        # 初回だけ。Worker が画面のファイルを使うため
+npm run dev:worker   # 1つ目の画面で動かす（API）
+npm run dev          # 2つ目の画面で動かす（画面。http://localhost:5173）
+npm test             # 上限や、100人の同時接続などのテスト
 ```
 
-```bash
-npm test             # 上限、100 人の同時接続などのテスト（先に npm run build が必要）
-npm run typecheck
-```
-
-## 初回セットアップ
-
-1. **ドメインを Cloudflare に追加する:** `waigaya.space` を無料プランで追加する。登録先のネームサーバーは、まだ変えない（変えるまで、公開中のサイトには影響しない）
-2. **KV を作る:** 管理画面の Workers KV で作り、ID を `wrangler.toml` の `kv_namespaces`（2 か所）に書く。ID は秘密情報ではない。デプロイは `main` の内容で行うため、**コミットして `main` に入れる**
-3. **GitHub Secrets を登録する**
-
-   | Secret 名 | 値 |
-   |---|---|
-   | `CLOUDFLARE_API_TOKEN` | テンプレート「Edit Cloudflare Workers」で作り、対象を使うアカウントと `waigaya.space` に絞ったトークン |
-   | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウント ID |
-
-4. **確認用に公開する:** 「デプロイ」のとおり `preview` で起動し、`workers.dev` のアドレスで動きを確かめる
-
-### ドメインの切り替え
-
-`preview` で確かめた後に行います。
-
-1. **ネームサーバーを変える:** Cloudflare の DNS に今のレコードが写っていることを確かめ、Proxy status を「DNS only」にする。DNSSEC が有効なら先に止めて、登録先でネームサーバーを Cloudflare のものに変える。この時点では、公開先はまだ変わらない
-2. **レート制限を設定する:** 次の「レート制限」のとおり
-3. **本番に公開する:** Cloudflare の DNS から `waigaya.space` と `www` の A・AAAA・CNAME レコードを消し、**続けてすぐに** `production` で起動する。レコードは Cloudflare が作り直す。消してからデプロイが終わるまでの数分は、サイトを開けない
-
-### レート制限（管理画面で設定）
-
-無料プランで使える 1 件のルールを、`waigaya.space` のセキュリティ設定（Rate limiting rules）で作ります。このルールはコードでは管理していません。
-
-| 項目 | 値 |
+| 場所 | 中身 |
 |---|---|
-| 対象 | パスが `/api/` または `/images/` で始まる |
-| 数える単位 | IP アドレス |
-| 回数 | 10 秒に 1,000 回 |
-| 動作 | 10 秒間ブロック |
+| `frontend/` | 画面 |
+| `worker/` | API と、イベントごとの部屋 |
+| `shared/` | 上限の値と、画面と API の間の決まり |
 
-100 人が同じ Wi-Fi から 10 秒以内に入室すると約 700 回になるため、それを妨げない値にしています。単純な連打を遅らせるためのもので、攻撃を防ぎ切るものではありません。
+公開は、GitHub Actions を手で起動して行います。
 
-## デプロイ
+## 詳しい文書
 
-`main` に入れただけでは公開されません。GitHub の Actions 画面で「Deploy to Cloudflare」を選び、「Run workflow」で起動します。
-
-| target | 公開先 |
-|---|---|
-| `preview` | `workers.dev` の確認用アドレス。データは本番と別（画像の保存先だけは共通） |
-| `production` | https://waigaya.space |
-
-確認用の環境は、使い終わったら `npx wrangler delete --env preview` で消します。
-
-デプロイすると、つながっている参加者が一度切断されることがあります（自動でつなぎ直します）。イベント中は避けてください。
+- [`docs/setup.md`](docs/setup.md)：Cloudflare での初回の準備、公開のしかた、レート制限の設定、上限の一覧
+- [`CLAUDE.md`](CLAUDE.md)：Claude が守る決まり
