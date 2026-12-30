@@ -1,30 +1,14 @@
 # Dependencies
 node_modules/
-cdk/node_modules/
-frontend/node_modules/
 
-# CDK
-cdk/cdk.out/
-cdk/cdk.context.json
-cdk/dist/
-
-# Frontend build
+# Build
 frontend/dist/
+*.tsbuildinfo
 
-# Environment variables (秘密情報)
-frontend/.env
-.env
-
-# TypeScript build
-*.js.map
-cdk/*.js
-cdk/*.d.ts
-cdk/bin/*.js
-cdk/bin/*.d.ts
-cdk/lib/*.js
-cdk/lib/*.d.ts
-cdk/lambda/**/*.js
-cdk/lambda/**/*.d.ts
+# Wrangler（手元で動かすときのデータと秘密情報）
+.wrangler/
+.dev.vars*
+.env*
 
 # OS
 .DS_Store

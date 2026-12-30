@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Comment } from "../types";
+import { EMOJIS, type Comment } from "../../../shared/protocol";
 import { imageUrl } from "../utils/image";
-
-const EMOJIS = ["👍", "❤️", "😂", "😮", "👏"];
 
 const STORAGE_KEY = (commentId: string) => `waigaya_reacted_${commentId}`;
 
@@ -21,7 +19,8 @@ function saveReacted(commentId: string, emojis: string[]) {
 interface Props {
   comments: Comment[];
   loading: boolean;
-  onReact: (commentCreatedAt: string, emoji: string, action: "add" | "remove") => void;
+  /** 受け付けられたら true を返す */
+  onReact: (commentId: string, emoji: string, action: "add" | "remove") => Promise<boolean>;
 }
 
 // 入室直後、画像の読み込みで高さが変わっても一番下に合わせ続ける時間の上限
@@ -108,20 +107,26 @@ export function CommentList({ comments, loading, onReact }: Props) {
     };
   }, [zoomUrl]);
 
-  const handleReact = (comment: Comment, emoji: string) => {
-    const reacted = getReacted(comment.commentId);
-    const already = reacted.includes(emoji);
-    const action: "add" | "remove" = already ? "remove" : "add";
-
-    if (already) {
-      saveReacted(comment.commentId, reacted.filter((e) => e !== emoji));
-    } else {
-      saveReacted(comment.commentId, [...reacted, emoji]);
-    }
-
-    onReact(comment.createdAt, emoji, action);
-    setOpenPickerId(null);
+  // 自分がリアクションしたことを記録する。1 つずつ読み直すので、続けて押しても記録が混ざらない
+  const markReacted = (commentId: string, emoji: string, on: boolean) => {
+    const others = getReacted(commentId).filter((e) => e !== emoji);
+    saveReacted(commentId, on ? [...others, emoji] : others);
     forceUpdate((n) => n + 1);
+  };
+
+  const reacting = useRef(new Set<string>());
+  const handleReact = async (comment: Comment, emoji: string) => {
+    // 返事を待つ間の連打は受けない。追加と取り消しの返事が前後すると、表示が実際とずれるため
+    const key = `${comment.commentId} ${emoji}`;
+    if (reacting.current.has(key)) return;
+    reacting.current.add(key);
+    const already = getReacted(comment.commentId).includes(emoji);
+    markReacted(comment.commentId, emoji, !already);
+    setOpenPickerId(null);
+    // 断られたら、押す前の状態に戻す
+    const rejected = await onReact(comment.commentId, emoji, already ? "remove" : "add");
+    if (rejected) markReacted(comment.commentId, emoji, already);
+    reacting.current.delete(key);
   };
 
   if (loading) {

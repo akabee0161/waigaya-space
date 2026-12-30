@@ -1,9 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { generateClient } from "aws-amplify/api";
-import { GET_EVENT_BY_CODE } from "../graphql/queries";
-import type { Event } from "../types";
-
-const client = generateClient();
+import { findEvent, messageFor } from "../api";
+import type { Event } from "../../../shared/protocol";
 
 interface Props {
   onJoined: (event: Event) => void;
@@ -29,12 +26,7 @@ export function JoinEvent({ onJoined, onCreateNew }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const result = await client.graphql({
-        query: GET_EVENT_BY_CODE,
-        variables: { participantCode: trimmed },
-      });
-      const event = (result as { data: { getEventByCode: Event | null } })
-        .data.getEventByCode;
+      const event = await findEvent(trimmed);
       if (!event) {
         setError("指定された参加コードのイベントが見つかりません");
         return;
@@ -42,7 +34,7 @@ export function JoinEvent({ onJoined, onCreateNew }: Props) {
       if (!mountedRef.current) return;
       onJoined(event);
     } catch (err) {
-      setError("イベントの検索に失敗しました");
+      setError(messageFor(err, "イベントの検索に失敗しました"));
       console.error(err);
     } finally {
       setLoading(false);

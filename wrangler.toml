@@ -1,0 +1,64 @@
+name = "waigaya-space"
+main = "worker/src/index.ts"
+compatibility_date = "2026-12-17"
+
+# workers.dev とプレビュー用の URL は開かない。
+# 開いていると、waigaya.space に付けたレート制限を通らない入口が残る
+workers_dev = false
+preview_urls = false
+
+# デプロイすると、Cloudflare が DNS レコードと証明書を作る。
+# 先に waigaya.space を Cloudflare に追加しておくこと
+routes = [
+  { pattern = "waigaya.space", custom_domain = true },
+  { pattern = "www.waigaya.space", custom_domain = true },
+]
+
+[assets]
+directory = "./frontend/dist"
+not_found_handling = "single-page-application"
+# ここに挙げたパスだけが Worker を起動する。画面の配信は 1 日の回数に数えられない
+run_worker_first = ["/api/*", "/images/*"]
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "EventRoom"
+
+[[durable_objects.bindings]]
+name = "REGISTRY"
+class_name = "CreationRegistry"
+
+# 無料プランで使えるのは SQLite 保存だけ
+[exports.EventRoom]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.CreationRegistry]
+type = "durable-object"
+storage = "sqlite"
+
+[[kv_namespaces]]
+binding = "IMAGES"
+# npx wrangler kv namespace create IMAGES で作った ID に書き換える（README の「初回セットアップ」）
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[observability]
+enabled = true
+
+# ドメインを切り替える前に、workers.dev のアドレスで動きを確かめるための環境
+# データは本番と別になる。確かめ終わったら npx wrangler delete --env preview で消す
+[env.preview]
+workers_dev = true
+routes = []
+
+[[env.preview.durable_objects.bindings]]
+name = "ROOMS"
+class_name = "EventRoom"
+
+[[env.preview.durable_objects.bindings]]
+name = "REGISTRY"
+class_name = "CreationRegistry"
+
+[[env.preview.kv_namespaces]]
+binding = "IMAGES"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

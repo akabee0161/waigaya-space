@@ -1,27 +1,11 @@
 import { useState, useEffect, useRef } from "react";
-import { Amplify } from "aws-amplify";
-import { generateClient } from "aws-amplify/api";
 import { JoinEvent } from "./components/JoinEvent";
 import { CreateEvent } from "./components/CreateEvent";
 import { EventRoom } from "./components/EventRoom";
-import { GET_EVENT_BY_CODE } from "./graphql/queries";
-import type { Event } from "./types";
-
-// CDK デプロイ後に cdk deploy の出力値を設定してください
-Amplify.configure({
-  API: {
-    GraphQL: {
-      endpoint: import.meta.env.VITE_APPSYNC_URL as string,
-      region: import.meta.env.VITE_AWS_REGION as string ?? "ap-northeast-1",
-      defaultAuthMode: "apiKey",
-      apiKey: import.meta.env.VITE_APPSYNC_API_KEY as string,
-    },
-  },
-});
+import { findEvent } from "./api";
+import type { Event } from "../../shared/protocol";
 
 type Screen = "join" | "create" | "room";
-
-const client = generateClient();
 
 const roomPath = (code: string) => `/e/${encodeURIComponent(code)}`;
 
@@ -61,13 +45,8 @@ export default function App() {
       }
       setRestoring(true);
       try {
-        const result = await client.graphql({
-          query: GET_EVENT_BY_CODE,
-          variables: { participantCode: code },
-        });
+        const event = await findEvent(code);
         if (isStale()) return;
-        const event = (result as { data: { getEventByCode: Event | null } })
-          .data.getEventByCode;
         if (event) {
           setCurrentEvent(event);
           setScreen("room");
