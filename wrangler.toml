@@ -39,8 +39,8 @@ storage = "sqlite"
 
 [[kv_namespaces]]
 binding = "IMAGES"
-# npx wrangler kv namespace create IMAGES で作った ID に書き換える（README の「初回セットアップ」）
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+# 別のアカウントで動かすときは、下の env.preview の分も含めて書き換える（README の「初回セットアップ」）
+id = "836dd4dc99ec4ccba1dd46d9352b249e"
 
 [observability]
 enabled = true
@@ -61,4 +61,4 @@ class_name = "CreationRegistry"
 
 [[env.preview.kv_namespaces]]
 binding = "IMAGES"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "836dd4dc99ec4ccba1dd46d9352b249e"

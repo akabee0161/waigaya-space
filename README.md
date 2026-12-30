@@ -66,21 +66,22 @@ npm run typecheck
 
 ## 初回セットアップ
 
-1. **KV を作る:** `npx wrangler kv namespace create IMAGES` を実行し、表示された ID を `wrangler.toml` の `REPLACE_WITH_KV_NAMESPACE_ID`（2 か所）に書く。ID は秘密情報ではない。デプロイは `main` の内容で行うため、**コミットして `main` に入れる**
-2. **GitHub Secrets を登録する**
+1. **ドメインを Cloudflare に追加する:** `waigaya.space` を無料プランで追加する。登録先のネームサーバーは、まだ変えない（変えるまで、公開中のサイトには影響しない）
+2. **KV を作る:** 管理画面の Workers KV で作り、ID を `wrangler.toml` の `kv_namespaces`（2 か所）に書く。ID は秘密情報ではない。デプロイは `main` の内容で行うため、**コミットして `main` に入れる**
+3. **GitHub Secrets を登録する**
 
    | Secret 名 | 値 |
    |---|---|
    | `CLOUDFLARE_API_TOKEN` | テンプレート「Edit Cloudflare Workers」で作り、対象を使うアカウントと `waigaya.space` に絞ったトークン |
    | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウント ID |
 
-3. **確認用に公開する:** 「デプロイ」のとおり `preview` で起動し、`workers.dev` のアドレスで動きを確かめる
+4. **確認用に公開する:** 「デプロイ」のとおり `preview` で起動し、`workers.dev` のアドレスで動きを確かめる
 
 ### ドメインの切り替え
 
 `preview` で確かめた後に行います。
 
-1. **ドメインを Cloudflare に追加する:** `waigaya.space` を追加し、今のレコードが写っていることを確かめる。DNSSEC が有効なら先に止めて、登録先でネームサーバーを Cloudflare のものに変える。この時点では、公開先はまだ変わらない
+1. **ネームサーバーを変える:** Cloudflare の DNS に今のレコードが写っていることを確かめ、Proxy status を「DNS only」にする。DNSSEC が有効なら先に止めて、登録先でネームサーバーを Cloudflare のものに変える。この時点では、公開先はまだ変わらない
 2. **レート制限を設定する:** 次の「レート制限」のとおり
 3. **本番に公開する:** Cloudflare の DNS から `waigaya.space` と `www` の A・AAAA・CNAME レコードを消し、**続けてすぐに** `production` で起動する。レコードは Cloudflare が作り直す。消してからデプロイが終わるまでの数分は、サイトを開けない
 
