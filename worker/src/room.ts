@@ -13,7 +13,7 @@ import {
 import { RateWindow } from "./rate-window";
 
 const HISTORY_CHUNK = 200;
-/** リアクション操作の累計は、書き込みを節約するためこの回数ごとに保存する */
+/** リアクション操作の回数は、書き込みを節約するため、接続ごとにこの回数がたまるか切断するまで保存しない */
 const REACTION_COUNT_FLUSH = 100;
 
 type CommentRow = {
@@ -25,10 +25,17 @@ type CommentRow = {
   reactions: string;
 };
 
-interface ConnectionState {
+/** 休止しても消えないよう、WebSocket に持たせておく値。保存領域への書き込みにはならない */
+interface Attachment {
+  violations: number;
+  /** この接続のリアクション操作のうち、まだ reactionCount に保存していない回数 */
+  unsavedReactions: number;
+}
+
+/** 直近 10 秒の回数はメモリーだけで数える。休止には 10 秒以上の無通信が必要なので、消えても影響しない */
+interface ConnectionState extends Attachment {
   comments: RateWindow;
   reactions: RateWindow;
-  violations: number;
 }
 
 /**
@@ -39,6 +46,7 @@ interface ConnectionState {
  */
 export class EventRoom extends DurableObject<Env> {
   private event: Event | null;
+  /** 保存済みのリアクション操作の回数。まだ保存していない分は各接続が持つ */
   private reactionCount: number;
   private connections = new WeakMap<WebSocket, ConnectionState>();
 
@@ -145,10 +153,16 @@ export class EventRoom extends DurableObject<Env> {
     }
     send(ws, { type: "error", id, code: error });
     const state = this.connection(ws);
-    if (++state.violations >= LIMITS.violationsBeforeDisconnect) ws.close(CLOSE.abuse, "abuse");
+    state.violations++;
+    keep(ws, state);
+    if (state.violations >= LIMITS.violationsBeforeDisconnect) {
+      this.saveReactionCount(ws);
+      ws.close(CLOSE.abuse, "abuse");
+    }
   }
 
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    this.saveReactionCount(ws);
     try {
       ws.close(code === 1005 || code === 1006 ? 1000 : code);
     } catch {
@@ -156,7 +170,9 @@ export class EventRoom extends DurableObject<Env> {
     }
   }
 
-  override async webSocketError(): Promise<void> {}
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    this.saveReactionCount(ws);
+  }
 
   /** 寿命が来たら、接続を閉じてイベントを丸ごと消す */
   override async alarm(): Promise<void> {
@@ -178,14 +194,31 @@ export class EventRoom extends DurableObject<Env> {
   private connection(ws: WebSocket): ConnectionState {
     let state = this.connections.get(ws);
     if (!state) {
+      const kept = ws.deserializeAttachment() as Attachment | null;
       state = {
         comments: new RateWindow(LIMITS.commentsPerWindow, LIMITS.rateWindowMs),
         reactions: new RateWindow(LIMITS.reactionsPerWindow, LIMITS.rateWindowMs),
-        violations: 0,
+        violations: kept?.violations ?? 0,
+        unsavedReactions: kept?.unsavedReactions ?? 0,
       };
       this.connections.set(ws, state);
     }
     return state;
+  }
+
+  private totalReactions(): number {
+    return this.ctx
+      .getWebSockets()
+      .reduce((total, ws) => total + this.connection(ws).unsavedReactions, this.reactionCount);
+  }
+
+  private saveReactionCount(ws: WebSocket): void {
+    const state = this.connection(ws);
+    if (!this.event || state.unsavedReactions === 0) return;
+    this.reactionCount += state.unsavedReactions;
+    this.ctx.storage.kv.put("reactionCount", this.reactionCount);
+    state.unsavedReactions = 0;
+    keep(ws, state);
   }
 
   private postComment(ws: WebSocket, message: Record<string, unknown>): ErrorCode | null {
@@ -229,8 +262,9 @@ export class EventRoom extends DurableObject<Env> {
     if (action !== "add" && action !== "remove") return "invalid_input";
     const seq = this.toSeq(commentId);
     if (seq === null) return "invalid_input";
-    if (!this.connection(ws).reactions.take(Date.now())) return "rate_limited";
-    if (this.reactionCount >= LIMITS.reactionsPerEvent) return "reaction_limit";
+    const state = this.connection(ws);
+    if (!state.reactions.take(Date.now())) return "rate_limited";
+    if (this.totalReactions() >= LIMITS.reactionsPerEvent) return "reaction_limit";
 
     const { sql } = this.ctx.storage;
     const [row] = sql.exec<{ reactions: string }>("SELECT reactions FROM comments WHERE seq = ?", seq).toArray();
@@ -241,10 +275,9 @@ export class EventRoom extends DurableObject<Env> {
     reactions[emoji] = action === "add" ? count + 1 : count - 1;
     sql.exec("UPDATE comments SET reactions = ? WHERE seq = ?", JSON.stringify(reactions), seq);
 
-    this.reactionCount++;
-    if (this.reactionCount % REACTION_COUNT_FLUSH === 0) {
-      this.ctx.storage.kv.put("reactionCount", this.reactionCount);
-    }
+    state.unsavedReactions++;
+    if (state.unsavedReactions >= REACTION_COUNT_FLUSH) this.saveReactionCount(ws);
+    else keep(ws, state);
     this.broadcast({ type: "reaction", commentId: commentId as string, reactions });
     return null;
   }
@@ -294,6 +327,10 @@ export class EventRoom extends DurableObject<Env> {
   private idPrefix(): string {
     return this.event!.eventId.slice(0, 8);
   }
+}
+
+function keep(ws: WebSocket, { violations, unsavedReactions }: Attachment): void {
+  ws.serializeAttachment({ violations, unsavedReactions } satisfies Attachment);
 }
 
 function send(ws: WebSocket, message: ServerMessage): void {

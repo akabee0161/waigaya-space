@@ -38,6 +38,8 @@ export class RoomConnection {
   private pending = new Map<number, Pending>();
   private history: Comment[] = [];
   private nextId = 1;
+  /** 何回目の接続か。古い接続の後始末が、新しい接続の状態を変えないように使う */
+  private generation = 0;
   private retries = 0;
   private awaitingPong = false;
   private pingTimer: ReturnType<typeof setInterval> | undefined;
@@ -66,13 +68,13 @@ export class RoomConnection {
     this.connect();
   }
 
-  /** 送って、サーバーが受け付けるまで待つ */
+  /** 送って、サーバーが受け付けるまで待つ。no_reply のときは、受け付けられたかどうか分からない */
   send(message: Outgoing): Promise<void> {
     const { socket } = this;
     if (!socket || this.status !== "open") return Promise.reject(new ApiError("disconnected"));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.settle(id, new ApiError("timeout")), REPLY_TIMEOUT_MS);
+      const timer = setTimeout(() => this.settle(id, new ApiError("no_reply")), REPLY_TIMEOUT_MS);
       this.pending.set(id, { resolve, reject, timer });
       socket.send(JSON.stringify({ ...message, id }));
     });
@@ -81,6 +83,7 @@ export class RoomConnection {
   private connect(): void {
     const socket = this.options.createSocket?.(this.options.url) ?? new WebSocket(this.options.url);
     let opened = false;
+    this.generation++;
     this.socket = socket;
     this.history = [];
     socket.onopen = () => {
@@ -129,13 +132,14 @@ export class RoomConnection {
 
     // つながる前に断られた理由は WebSocket では分からないので、別に問い合わせる
     if (!opened) {
-      try {
-        if (!(await this.options.checkEvent())) return this.setStatus("ended");
-      } catch (err) {
-        if (err instanceof ApiError && err.code !== "network") return this.setStatus("unavailable");
-      }
+      const { generation } = this;
+      const result = await this.options.checkEvent().then(
+        (exists) => (exists ? null : "ended"),
+        (err: unknown) => (err instanceof ApiError && err.code !== "network" ? "unavailable" : null),
+      );
+      if (this.disposed || generation !== this.generation) return; // 待つ間に、つなぎ直されている
+      if (result) return this.setStatus(result);
     }
-    if (this.disposed || this.socket || this.status !== "reconnecting") return;
     if (this.retries >= MAX_RETRIES) return this.setStatus("unavailable");
     // 一斉に切れた全員が同時に戻ってこないよう、間隔を延ばしながらばらつかせる
     const delay = Math.min(1_000 * 2 ** this.retries++, 30_000) * (0.5 + Math.random() / 2);
@@ -162,7 +166,7 @@ export class RoomConnection {
     const { socket } = this;
     this.socket = null;
     socket?.close();
-    for (const id of [...this.pending.keys()]) this.settle(id, new ApiError("disconnected"));
+    for (const id of [...this.pending.keys()]) this.settle(id, new ApiError("no_reply"));
   }
 
   private settle(id: number, err?: ApiError): void {

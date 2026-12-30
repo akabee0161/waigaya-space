@@ -82,7 +82,7 @@ describe("RoomConnection", () => {
     const { connection, last } = setup();
     await expect(connection.send(post)).rejects.toMatchObject({ code: "disconnected" });
     last().open();
-    const lost = expect(connection.send(post)).rejects.toMatchObject({ code: "timeout" });
+    const lost = expect(connection.send(post)).rejects.toMatchObject({ code: "no_reply" });
     await vi.advanceTimersByTimeAsync(REPLY_TIMEOUT_MS);
     await lost;
   });
@@ -90,7 +90,7 @@ describe("RoomConnection", () => {
   it("切れたら送信中のものを失敗にし、つなぎ直して履歴を取り直す", async () => {
     const { connection, sockets, last, statuses, histories } = setup();
     last().open([comment(1)]);
-    const sending = expect(connection.send(post)).rejects.toMatchObject({ code: "disconnected" });
+    const sending = expect(connection.send(post)).rejects.toMatchObject({ code: "no_reply" });
     last().onclose!({ code: 1006 });
     await sending;
     await vi.advanceTimersByTimeAsync(1_000);
@@ -123,6 +123,18 @@ describe("RoomConnection", () => {
     expect(sockets).toHaveLength(1);
   });
 
+  it("つなぎ直した後に届いた、前の接続の確認結果は使わない", async () => {
+    let fail!: (err: Error) => void;
+    const { connection, sockets, last, statuses } = setup(() => new Promise((_, reject) => (fail = reject)));
+    last().onclose!({ code: 1006 });
+    connection.retryNow();
+    last().open();
+    fail(new ApiError("unavailable"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(statuses).toEqual(["reconnecting", "open"]);
+    expect(sockets).toHaveLength(2);
+  });
+
   it("失敗が続いたらやめ、画面に戻ってきたら再開する", async () => {
     const { connection, sockets, last, statuses } = setup();
     for (let i = 0; i <= MAX_RETRIES; i++) {
@@ -153,7 +165,7 @@ describe("RoomConnection", () => {
     const { connection, sockets, last } = setup();
     last().open();
     connection.dispose();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS * 2 + 1_000);
     expect(sockets).toHaveLength(1);
   });
 });

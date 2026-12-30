@@ -1,6 +1,6 @@
 import type { ErrorCode, Event } from "../../shared/protocol";
 
-export type FailureCode = ErrorCode | "network" | "timeout" | "disconnected";
+export type FailureCode = ErrorCode | "network" | "disconnected" | "no_reply";
 
 /** サーバーに断られた、またはつながらなかったことを表す */
 export class ApiError extends Error {
@@ -72,7 +72,7 @@ const MESSAGES: Partial<Record<FailureCode, string>> = {
   unsupported_type: "添付できる画像は JPEG / PNG / GIF / WebP のみです",
   unavailable: UNAVAILABLE_MESSAGE,
   network: "通信できませんでした。接続を確認してください",
-  timeout: "返事がありませんでした。投稿されたか確認してから、もう一度お試しください",
+  no_reply: "返事がありませんでした。投稿されたか確認してから、もう一度お試しください",
   disconnected: "接続が切れています。つながるまでお待ちください",
 };
 

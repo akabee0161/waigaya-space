@@ -114,13 +114,19 @@ export function CommentList({ comments, loading, onReact }: Props) {
     forceUpdate((n) => n + 1);
   };
 
+  const reacting = useRef(new Set<string>());
   const handleReact = async (comment: Comment, emoji: string) => {
+    // 返事を待つ間の連打は受けない。追加と取り消しの返事が前後すると、表示が実際とずれるため
+    const key = `${comment.commentId} ${emoji}`;
+    if (reacting.current.has(key)) return;
+    reacting.current.add(key);
     const already = getReacted(comment.commentId).includes(emoji);
     markReacted(comment.commentId, emoji, !already);
     setOpenPickerId(null);
-    // 受け付けられなければ、押す前の状態に戻す
-    const accepted = await onReact(comment.commentId, emoji, already ? "remove" : "add");
-    if (!accepted) markReacted(comment.commentId, emoji, already);
+    // 断られたら、押す前の状態に戻す
+    const rejected = await onReact(comment.commentId, emoji, already ? "remove" : "add");
+    if (rejected) markReacted(comment.commentId, emoji, already);
+    reacting.current.delete(key);
   };
 
   if (loading) {

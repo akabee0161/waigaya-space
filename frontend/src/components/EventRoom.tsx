@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useRoom } from "../hooks/useRoom";
 import type { RoomStatus } from "../room-connection";
-import { messageFor, UNAVAILABLE_MESSAGE } from "../api";
+import { ApiError, messageFor, UNAVAILABLE_MESSAGE } from "../api";
 import { CommentList } from "./CommentList";
 import { validateImage, shrinkImage, ALLOWED_IMAGE_TYPES } from "../utils/image";
 import { LIMITS } from "../../../shared/limits";
@@ -91,7 +91,10 @@ export function EventRoom({ event, onLeave }: Props) {
   const [content, setContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
+  const [reactError, setReactError] = useState<string | null>(null);
   const [image, setImage] = useState<File | null>(null);
+  // 保存できた画像。投稿だけ失敗したときに、送り直しで画像の枠をもう 1 つ使わないように覚えておく
+  const uploaded = useRef<{ image: File; imageKey: string } | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -176,7 +179,9 @@ export function EventRoom({ event, onLeave }: Props) {
     try {
       localStorage.setItem(AUTHOR_KEY, authorName.trim());
       let imageKey: string | undefined;
-      if (image) {
+      if (image && uploaded.current?.image === image) {
+        imageKey = uploaded.current.imageKey;
+      } else if (image) {
         const shrunk = await shrinkImage(image).catch((err: unknown) => {
           console.error(err);
           return null;
@@ -186,10 +191,12 @@ export function EventRoom({ event, onLeave }: Props) {
           return;
         }
         imageKey = await uploadImage(shrunk);
+        uploaded.current = { image, imageKey };
       }
       await postComment(content.trim(), authorName.trim(), imageKey);
       setContent("");
       setImage(null);
+      uploaded.current = null;
     } catch (err) {
       setPostError(messageFor(err, "コメントの投稿に失敗しました"));
       console.error(err);
@@ -198,14 +205,17 @@ export function EventRoom({ event, onLeave }: Props) {
     }
   };
 
+  /** 断られたら true を返す。返事が無かったときは、受け付けられた可能性があるので断られたとはみなさない */
   const handleReact = async (commentId: string, emoji: string, action: "add" | "remove") => {
+    setReactError(null);
     try {
       await reactToComment(commentId, emoji, action);
-      return true;
-    } catch (err) {
-      setPostError(messageFor(err, "リアクションに失敗しました"));
-      console.error(err);
       return false;
+    } catch (err) {
+      console.error(err);
+      if (err instanceof ApiError && err.code === "no_reply") return false;
+      setReactError(messageFor(err, "リアクションに失敗しました"));
+      return true;
     }
   };
 
@@ -423,6 +433,7 @@ export function EventRoom({ event, onLeave }: Props) {
             </div>
           </div>
           {postError && <p style={styles.error}>{postError}</p>}
+          {reactError && <p style={styles.error}>{reactError}</p>}
         </form>
       ) : (
         <div style={styles.closed}>このイベントは終了しました</div>

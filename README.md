@@ -36,7 +36,7 @@ Workers の**無料プラン**で動かす前提です。無料プランは 1 �
 | コメント / 名前 / イベント名 / 説明 | 500 / 50 / 100 / 1,000 文字 |
 | 1 接続あたりの投稿 | 10 秒にコメント 5 件、リアクション 20 回 |
 | 1 イベント | 同時接続 150、コメント 5,000 件、リアクション操作 30,000 回、画像 100 枚 |
-| 画像 | 1MB（超える画像は送信前にブラウザで縮小。GIF は縮小しない） |
+| 画像 | 1MB（超える画像は、20MB までなら送信前にブラウザで長い辺 1,920px 以下に縮小。GIF は縮小しない） |
 | イベント作成 | 全体で 1 日 50 件、1 つの IP アドレスから 1 時間 10 件 |
 | イベントの寿命 | 作成から 72 時間。コメントも画像も消える |
 
@@ -50,7 +50,7 @@ Workers の**無料プラン**で動かす前提です。無料プランは 1 �
 
 ## ローカル開発
 
-Node.js 22 以上が必要です。Cloudflare のアカウントは要りません。データは手元だけに保存されます。
+Node.js 22（22.19 以上）、24、または 26 以上が必要です。Cloudflare のアカウントは要りません。データは手元だけに保存されます。
 
 ```bash
 npm install
@@ -66,7 +66,7 @@ npm run typecheck
 
 ## 初回セットアップ
 
-1. **KV を作る:** `npx wrangler kv namespace create IMAGES` を実行し、表示された ID を `wrangler.toml` の `REPLACE_WITH_KV_NAMESPACE_ID`（2 か所）に書く。ID は秘密情報ではない
+1. **KV を作る:** `npx wrangler kv namespace create IMAGES` を実行し、表示された ID を `wrangler.toml` の `REPLACE_WITH_KV_NAMESPACE_ID`（2 か所）に書く。ID は秘密情報ではない。デプロイは `main` の内容で行うため、**コミットして `main` に入れる**
 2. **GitHub Secrets を登録する**
 
    | Secret 名 | 値 |
@@ -74,9 +74,15 @@ npm run typecheck
    | `CLOUDFLARE_API_TOKEN` | テンプレート「Edit Cloudflare Workers」で作り、対象を使うアカウントと `waigaya.space` に絞ったトークン |
    | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウント ID |
 
-3. **ドメインを Cloudflare に追加する:** `waigaya.space` を追加し、登録先でネームサーバーを Cloudflare のものに変える。DNSSEC が有効なら先に止める
-4. **ぶつかるレコードを消す:** Cloudflare の DNS に `waigaya.space` と `www` の A・AAAA・CNAME レコードがあれば消す。デプロイのときに Cloudflare が作り直す
-5. **レート制限を設定する:** 次の「レート制限」のとおり
+3. **確認用に公開する:** 「デプロイ」のとおり `preview` で起動し、`workers.dev` のアドレスで動きを確かめる
+
+### ドメインの切り替え
+
+`preview` で確かめた後に行います。
+
+1. **ドメインを Cloudflare に追加する:** `waigaya.space` を追加し、今のレコードが写っていることを確かめる。DNSSEC が有効なら先に止めて、登録先でネームサーバーを Cloudflare のものに変える。この時点では、公開先はまだ変わらない
+2. **レート制限を設定する:** 次の「レート制限」のとおり
+3. **本番に公開する:** Cloudflare の DNS から `waigaya.space` と `www` の A・AAAA・CNAME レコードを消し、**続けてすぐに** `production` で起動する。レコードは Cloudflare が作り直す。消してからデプロイが終わるまでの数分は、サイトを開けない
 
 ### レート制限（管理画面で設定）
 

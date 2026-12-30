@@ -30,6 +30,10 @@ export const LIMITS = {
 
   /** 画像の大きさ */
   imageBytes: 1024 * 1024,
+  /** 縮小する前の画像の大きさ。大きすぎる画像でブラウザが固まるのを防ぐ */
+  sourceImageBytes: 20 * 1024 * 1024,
+  /** 縮小した画像の長い辺 */
+  imageSidePixels: 1920,
 
   /** サービス全体で 1 日に作れるイベント（日本時間の朝 9 時に戻る） */
   eventsPerDay: 50,

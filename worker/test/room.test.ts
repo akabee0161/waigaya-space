@@ -128,6 +128,16 @@ describe("1 接続あたりの上限", () => {
     await a.until(() => a.closed !== null);
     expect(a.closed?.code).toBe(CLOSE.abuse);
   });
+
+  it("休止をはさんでも、断られた回数を数え続ける", async () => {
+    const event = await createEvent();
+    const a = await TestClient.join(event.participantCode);
+    for (let i = 1; i < LIMITS.violationsBeforeDisconnect; i++) expect(await a.send({ type: "x" })).toBe("invalid_input");
+    await evictDurableObject(room(event), { webSockets: "hibernate" });
+    a.raw("not json");
+    await a.until(() => a.closed !== null);
+    expect(a.closed?.code).toBe(CLOSE.abuse);
+  });
 });
 
 describe("1 イベントあたりの上限", () => {
@@ -183,15 +193,30 @@ describe("1 イベントあたりの上限", () => {
     expect(b.comments().at(-1)!.content).toBe("5,000 件目");
   }, 30_000);
 
-  it("リアクション操作は 30,000 回まで。休止をはさんでも数え続ける", async () => {
+  it("リアクション操作は 30,000 回まで。休止と退出をはさんでも数え漏れない", async () => {
     const event = await createEvent();
     const a = await TestClient.join(event.participantCode);
+    const b = await TestClient.join(event.participantCode);
     await a.comment("x");
     const { commentId } = a.comments()[0]!;
     await runInDurableObject(room(event), (_r, state) => {
-      state.storage.kv.put("reactionCount", LIMITS.reactionsPerEvent - 1);
+      state.storage.kv.put("reactionCount", LIMITS.reactionsPerEvent - 6);
     });
-    await evictDurableObject(room(event), { webSockets: "hibernate" });
+    const hibernate = () => evictDurableObject(room(event), { webSockets: "hibernate" });
+
+    await hibernate();
+    for (let i = 0; i < 2; i++) {
+      expect(await a.react(commentId)).toBe("ok");
+      expect(await b.react(commentId)).toBe("ok");
+      await hibernate();
+    }
+    // 退出した人の分も残る
+    b.close();
+    await expect
+      .poll(() => runInDurableObject(room(event), (_r, state) => state.storage.kv.get("reactionCount")))
+      .toBe(LIMITS.reactionsPerEvent - 4);
+    await hibernate();
+    expect(await a.react(commentId)).toBe("ok");
     expect(await a.react(commentId)).toBe("ok");
     expect(await a.react(commentId)).toBe("reaction_limit");
   });
